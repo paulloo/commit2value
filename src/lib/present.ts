@@ -424,6 +424,128 @@ export function reportToWordHtml(report: ReportLike, opts: ReportExportOptions =
 </html>`;
 }
 
+export interface QuoteExportOptions {
+  repo?: string;
+  /** AI 给出的估算前提，附在报价单末尾 */
+  assumptions?: string;
+}
+
+function quoteTitle(repo?: string): string {
+  return `${repo ?? "阶段工作"} 估时报价单`;
+}
+
+/** 单独的估时报价单：纯文本版本（不含成本与利润率） */
+export function quoteToText(
+  quote: QuoteForExport,
+  opts: QuoteExportOptions = {}
+): string {
+  const lines: string[] = [`【${quoteTitle(opts.repo)}】`];
+  if (quote.lines.length) {
+    lines.push("", "工作量与报价：");
+    quote.lines.forEach((l, i) => {
+      lines.push(
+        `${i + 1}. ${l.title}：${fmtQty(l.quantity)} ${quote.unitLabel}，${formatMoney(l.amount, quote.currency)}`
+      );
+      for (const t of l.tasks ?? []) {
+        lines.push(`   - ${t.name}：${fmtQty(t.quantity)} ${quote.unitLabel}`);
+      }
+    });
+    lines.push(
+      `合计：${fmtQty(quote.totalQuantity)} ${quote.unitLabel}，${formatMoney(quote.totalAmount, quote.currency)}`
+    );
+  }
+  if (opts.assumptions) lines.push("", `估算前提：${opts.assumptions}`);
+  return lines.join("\n").trim();
+}
+
+/** 单独的估时报价单：Markdown 版本 */
+export function quoteToMarkdown(
+  quote: QuoteForExport,
+  opts: QuoteExportOptions = {}
+): string {
+  const cell = (t: string) => t.replace(/\|/g, "\\|");
+  const lines: string[] = [`## ${quoteTitle(opts.repo)}`, ""];
+  lines.push(
+    `| 工作内容 | 工作量（${quote.unitLabel}） | 报价 |`,
+    "| --- | ---: | ---: |"
+  );
+  for (const l of quote.lines) {
+    lines.push(
+      `| ${cell(l.title)} | ${fmtQty(l.quantity)} | ${formatMoney(l.amount, quote.currency)} |`
+    );
+    for (const t of l.tasks ?? []) {
+      lines.push(`| └ ${cell(t.name)} | ${fmtQty(t.quantity)} | |`);
+    }
+  }
+  lines.push(
+    `| **合计** | **${fmtQty(quote.totalQuantity)}** | **${formatMoney(quote.totalAmount, quote.currency)}** |`
+  );
+  if (opts.assumptions) lines.push("", `**估算前提**：${opts.assumptions}`);
+  return lines.join("\n").trim();
+}
+
+/** 单独的估时报价单：Word 可直接打开的 HTML（.doc） */
+export function quoteToWordHtml(
+  quote: QuoteForExport,
+  opts: QuoteExportOptions = {}
+): string {
+  const esc = escapeHtml;
+  const td = "padding:4pt 6pt;border-bottom:1px solid #e2e8f0;";
+  const rows = quote.lines
+    .map(
+      (l) => `<tr>
+      <td style="${td}">${esc(l.title)}</td>
+      <td style="${td}text-align:right;">${fmtQty(l.quantity)}</td>
+      <td style="${td}text-align:right;">${esc(formatMoney(l.amount, quote.currency))}</td>
+    </tr>${(l.tasks ?? [])
+      .map(
+        (t) => `<tr style="color:#64748b;font-size:9.5pt;">
+      <td style="${td}padding-left:18pt;">${esc(t.name)}</td>
+      <td style="${td}text-align:right;">${fmtQty(t.quantity)}</td>
+      <td style="${td}"></td>
+    </tr>`
+      )
+      .join("")}`
+    )
+    .join("");
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8">
+<title>${esc(quoteTitle(opts.repo))}</title>
+<style>
+  body { font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 10.5pt; color: #0f172a; line-height: 1.7; }
+  h1 { font-size: 18pt; margin: 0 0 4pt 0; }
+  .divider { height: 3px; background: #10B981; width: 48px; margin: 0 0 14pt 0; }
+  table { border-collapse: collapse; width: 100%; }
+</style>
+</head>
+<body>
+  <h1>${esc(quoteTitle(opts.repo))}</h1>
+  <div class="divider"></div>
+  <table style="font-size:10.5pt;">
+    <tr style="background:#f1f5f9;">
+      <th style="${td}text-align:left;">工作内容</th>
+      <th style="${td}text-align:right;">工作量（${esc(quote.unitLabel)}）</th>
+      <th style="${td}text-align:right;">报价</th>
+    </tr>
+    ${rows}
+    <tr style="font-weight:bold;">
+      <td style="${td}">合计</td>
+      <td style="${td}text-align:right;">${fmtQty(quote.totalQuantity)}</td>
+      <td style="${td}text-align:right;">${esc(formatMoney(quote.totalAmount, quote.currency))}</td>
+    </tr>
+  </table>
+  ${
+    opts.assumptions
+      ? `<p style="margin-top:18pt;color:#475569;font-size:10pt;"><b>估算前提：</b>${esc(opts.assumptions)}</p>`
+      : ""
+  }
+  <p style="margin-top:10pt;color:#94a3b8;font-size:9pt;">报价单不含成本与利润率，仅供对客沟通使用。</p>
+</body>
+</html>`;
+}
+
 /** 触发浏览器下载 */
 export function downloadFile(content: string, filename: string, mime: string) {
   const blob = new Blob(["﻿", content], { type: mime });

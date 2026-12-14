@@ -1,6 +1,6 @@
 "use client";
 
-import { Calculator, Info, Loader2, RefreshCw } from "lucide-react";
+import { Calculator, Check, Copy, Download, Info, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +19,9 @@ interface Props {
   loading: boolean;
   error: string | null;
   onEstimate: () => void;
+  onExportWord?: () => void;
+  onCopyMarkdown?: () => void;
+  markdownCopied?: boolean;
 }
 
 function fmtNum(n: number): string {
@@ -36,6 +39,9 @@ export function EstimatePanel({
   loading,
   error,
   onEstimate,
+  onExportWord,
+  onCopyMarkdown,
+  markdownCopied,
 }: Props) {
   const unitLabel = UNIT_LABEL[pricing.unit];
   const numInput = (v: string) => {
@@ -246,12 +252,37 @@ export function EstimatePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Info className="size-3.5" />
-              成本与利润率仅供内部查看，不会出现在导出的客户汇报中。
+              成本与利润率仅供内部查看，不会出现在导出的报价单与客户汇报中。
             </p>
-            <Button size="sm" variant="ghost" onClick={onEstimate}>
-              <RefreshCw />
-              重新估算
-            </Button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onExportWord && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={onExportWord}
+                  disabled={!summary}
+                  title="导出为 Word 报价单（.doc，不含成本与利润率）"
+                >
+                  <Download />
+                  导出 Word
+                </Button>
+              )}
+              {onCopyMarkdown && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={onCopyMarkdown}
+                  disabled={!summary}
+                >
+                  {markdownCopied ? <Check /> : <Copy />}
+                  {markdownCopied ? "已复制" : "Markdown"}
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={onEstimate}>
+                <RefreshCw />
+                重新估算
+              </Button>
+            </div>
           </div>
         </>
       )}

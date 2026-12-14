@@ -17,6 +17,8 @@
 /.next/
 /out/
 
+# 发布用的预构建产物（deploy-bundle/ 需随源码上传，故不忽略）
+
 # production
 /build
 
@@ -39,3 +41,4 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+.workbuddy

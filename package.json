@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "next dev -p 4000",
     "build": "next build",
-    "start": "next build && node scripts/start-standalone.js",
-    "lint": "eslint"
+    "start": "node scripts/start-standalone.js",
+    "lint": "eslint",
+    "bundle": "node scripts/bundle.js"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.4.1",

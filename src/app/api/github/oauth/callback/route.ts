@@ -4,11 +4,16 @@ import { httpGet, httpPost } from "@/lib/http";
 
 const PROXY = process.env.HTTPS_PROXY || process.env.https_proxy || "";
 
-/** 用授权码 + PKCE 换取访问令牌 */
-async function exchangeToken(code: string, verifier: string) {
+/** 用授权码 + PKCE 换取访问令牌（origin 用于拼回调地址） */
+async function exchangeToken(
+  code: string,
+  verifier: string,
+  origin: string
+) {
   const clientId = process.env.GITHUB_OAUTH_CLIENT_ID!;
   const clientSecret = process.env.GITHUB_OAUTH_CLIENT_SECRET!;
-  const base = process.env.APP_BASE_URL || "http://localhost:4000";
+  // 缺省用当前请求 origin，避免线上回调地址写死为本地端口
+  const base = process.env.APP_BASE_URL || origin;
 
   const r = await httpPost(
     "https://github.com/login/oauth/access_token",
@@ -50,7 +55,9 @@ export async function GET(req: Request) {
     );
   }
 
-  const token = verifier ? await exchangeToken(code, verifier) : undefined;
+  const token = verifier
+    ? await exchangeToken(code, verifier, url.origin)
+    : undefined;
   if (!token) {
     return NextResponse.json(
       { error: "获取访问令牌失败，请检查 OAuth App 配置或改用 PAT 方式" },

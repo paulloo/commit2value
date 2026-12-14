@@ -1,6 +1,14 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -20,11 +28,13 @@ import {
   Layers,
   Loader2,
   RefreshCw,
+  Save,
   Search,
   Send,
   Settings,
   Sparkles,
   TrendingUp,
+  Upload,
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -73,10 +83,18 @@ import {
   CATEGORY_META,
   IMPACT_META,
   downloadFile,
+  quoteToMarkdown,
+  quoteToWordHtml,
   reportToMarkdown,
   reportToText,
   reportToWordHtml,
 } from "@/lib/present";
+import {
+  loadSnapshotLocal,
+  parseSnapshot,
+  saveSnapshotLocal,
+  type AnalysisSnapshot,
+} from "@/lib/snapshot";
 import type {
   AiSettings,
   AnalyzeResult,
@@ -179,6 +197,10 @@ export default function Home() {
   const [analyzeProgress, setAnalyzeProgress] = useState<AnalyzeProgress | null>(null);
   const [analyzeWarning, setAnalyzeWarning] = useState<string | null>(null);
   const analyzeAbort = useRef<AbortController | null>(null);
+  // 本地存档恢复 / 载入：避免恢复后立刻触发提交列表刷新清空结论
+  const snapshotInputRef = useRef<HTMLInputElement | null>(null);
+  const skipCommitFetchRef = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [expandedCard, setExpandedCard] = useState<Set<number>>(new Set());
   const [copied, setCopied] = useState<string | null>(null);
@@ -211,6 +233,49 @@ export default function Home() {
   >(null);
   const repoProvider = loadedProvider ?? aiSettings.provider ?? "github";
 
+  /** 把本地存档（自动恢复或手动载入）写回页面状态 */
+  const applySnapshot = useCallback((snap: AnalysisSnapshot) => {
+    setRepoInput(snap.repoInput ?? "");
+    setRepo(snap.repo ?? null);
+    setBranches(
+      Array.isArray(snap.branches) && snap.branches.length
+        ? snap.branches
+        : snap.repo
+          ? [snap.repo.defaultBranch]
+          : []
+    );
+    setCommits(Array.isArray(snap.commits) ? snap.commits : []);
+    setSelected(new Set(Array.isArray(snap.selected) ? snap.selected : []));
+    setResult(snap.result);
+    setAnalyzedCommits(
+      Array.isArray(snap.analyzedCommits) ? snap.analyzedCommits : []
+    );
+    setReportOverride(snap.reportOverride ?? null);
+    setEstimate(snap.estimate ?? null);
+    setEstimateHours(snap.estimateHours ?? {});
+    setIncludeQuote(!!snap.includeQuote);
+    setIncludeDetails(snap.includeDetails !== false);
+    setLoadedProvider(snap.provider ?? snap.repo?.provider ?? null);
+    setEditingReport(false);
+    setAnalyzeError(null);
+    setAnalyzeWarning(null);
+    setEstimateError(null);
+    setRightTab("report");
+    setAiSettings((prev) => ({
+      ...prev,
+      pricing: snap.pricing ?? prev.pricing,
+      rangeDays: snap.rangeDays ?? prev.rangeDays,
+      provider: snap.provider ?? prev.provider,
+    }));
+    // 恢复仓库信息会触发提交列表 effect；跳过这一次，避免把结论清掉
+    skipCommitFetchRef.current = true;
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        skipCommitFetchRef.current = false;
+      }, 0);
+    }
+  }, []);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem("c2v-ai-settings");
@@ -221,6 +286,13 @@ export default function Home() {
       // ignore
     }
   }, []);
+
+  // 页面启动时恢复上次分析结果（含估时报价）
+  useEffect(() => {
+    const snap = loadSnapshotLocal();
+    if (snap) applySnapshot(snap);
+    setHydrated(true);
+  }, [applySnapshot]);
 
   const loadRepo = useCallback(
     async (input: string) => {
@@ -305,6 +377,11 @@ export default function Home() {
 
   useEffect(() => {
     if (!commitsRequestBase || branches.length === 0) return;
+    if (skipCommitFetchRef.current) {
+      skipCommitFetchRef.current = false;
+      setCommitsLoading(false);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setCommitsLoading(true);
@@ -670,6 +747,11 @@ export default function Home() {
       includeQuote && quoteSummary ? toExportQuote(quoteSummary, pricing) : undefined,
     [includeQuote, quoteSummary, pricing]
   );
+  // 报价单独立导出不受「客户汇报附带报价」开关影响
+  const standaloneQuote = useMemo(
+    () => (quoteSummary ? toExportQuote(quoteSummary, pricing) : undefined),
+    [quoteSummary, pricing]
+  );
 
   function toggleEvidence(i: number) {
     setExpandedCard((prev) => {
@@ -714,6 +796,88 @@ export default function Home() {
     }
   }
 
+  const buildSnapshot = useCallback((): AnalysisSnapshot | null => {
+    if (!result) return null;
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      repoInput,
+      repo,
+      branches,
+      commits,
+      selected: [...selected],
+      result,
+      analyzedCommits,
+      reportOverride,
+      estimate,
+      estimateHours,
+      pricing: pricingDraft,
+      rangeDays: aiSettings.rangeDays,
+      provider: loadedProvider ?? aiSettings.provider ?? undefined,
+      includeQuote,
+      includeDetails,
+    };
+  }, [
+    result,
+    repoInput,
+    repo,
+    branches,
+    commits,
+    selected,
+    analyzedCommits,
+    reportOverride,
+    estimate,
+    estimateHours,
+    pricingDraft,
+    aiSettings.rangeDays,
+    aiSettings.provider,
+    loadedProvider,
+    includeQuote,
+    includeDetails,
+  ]);
+
+  function saveLocalSnapshot() {
+    const snapshot = buildSnapshot();
+    if (!snapshot) return;
+    downloadFile(
+      JSON.stringify(snapshot, null, 2),
+      `${repo?.fullName ?? "阶段工作"}-完整结论存档.json`,
+      "application/json;charset=utf-8"
+    );
+  }
+
+  async function onSnapshotFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.currentTarget.files?.[0];
+    if (!file) return;
+    try {
+      const snapshot = parseSnapshot(await file.text());
+      if (!snapshot) {
+        window.alert("存档格式不正确，请选择 Commit2Value 导出的 JSON 存档。");
+        return;
+      }
+      if (
+        !window.confirm("载入本地存档会覆盖当前分析结果，确定继续吗？")
+      ) {
+        return;
+      }
+      applySnapshot(snapshot);
+    } catch {
+      window.alert("读取存档失败，请重试。");
+    } finally {
+      e.currentTarget.value = "";
+    }
+  }
+
+  // 分析结果（含用户编辑与估时报价）自动保存到浏览器本地
+  useEffect(() => {
+    if (!hydrated || !result) return;
+    const timer = window.setTimeout(() => {
+      const snapshot = buildSnapshot();
+      if (snapshot) saveSnapshotLocal(snapshot);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, result, buildSnapshot]);
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-emerald-50/70 via-background to-background">
       <div className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
@@ -733,6 +897,32 @@ export default function Home() {
             </div>
           </div>
           <div className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={saveLocalSnapshot}
+              disabled={!result}
+              title="保存完整结论（含估时报价）到本地 JSON 文件"
+            >
+              <Save />
+              <span className="hidden sm:inline">保存本地</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => snapshotInputRef.current?.click()}
+              title="载入本地结论存档"
+            >
+              <Upload />
+              <span className="hidden sm:inline">载入</span>
+            </Button>
+            <input
+              ref={snapshotInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={onSnapshotFileChange}
+            />
             <Button variant="outline" size="sm" asChild>
               <a href={REPO_URL} target="_blank" rel="noreferrer" title="在 GitHub 上查看源码">
                 <GithubMark />
@@ -1335,6 +1525,28 @@ export default function Home() {
                   loading={estimating}
                   error={estimateError}
                   onEstimate={runEstimate}
+                  onExportWord={() => {
+                    if (!standaloneQuote) return;
+                    downloadFile(
+                      quoteToWordHtml(standaloneQuote, {
+                        repo: repo?.fullName,
+                        assumptions: estimate?.assumptions,
+                      }),
+                      `${repo?.fullName ?? "阶段工作"}-估时报价单.doc`,
+                      "application/msword;charset=utf-8"
+                    );
+                  }}
+                  onCopyMarkdown={() => {
+                    if (!standaloneQuote) return;
+                    void copyText(
+                      quoteToMarkdown(standaloneQuote, {
+                        repo: repo?.fullName,
+                        assumptions: estimate?.assumptions,
+                      }),
+                      "quote-md"
+                    );
+                  }}
+                  markdownCopied={copied === "quote-md"}
                 />
               )}
 

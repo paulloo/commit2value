@@ -8,12 +8,13 @@ import { createHash, randomBytes } from "crypto";
  * 需要配置环境变量：
  *   GITHUB_OAUTH_CLIENT_ID     （GitHub → Settings → Developer settings → OAuth Apps）
  *   GITHUB_OAUTH_CLIENT_SECRET
- *   APP_BASE_URL（可选，默认 http://localhost:4000）
+ *   APP_BASE_URL（可选，默认取当前请求的 origin）
  *
  * 权限范围：repo（私有仓库）+ read:user。生产环境务必校验回调 state 并使用 PKCE。
  */
 export async function GET(req: Request) {
   const clientId = process.env.GITHUB_OAUTH_CLIENT_ID;
+  // 优先 APP_BASE_URL；缺省用请求自身的 origin（线上/本地都正确）
   const baseUrl =
     process.env.APP_BASE_URL || new URL(req.url).origin;
 
